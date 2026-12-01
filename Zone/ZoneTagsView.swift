@@ -13,7 +13,7 @@ struct ZoneTagsView: View {
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
-                ZoneTitle("Zone tags")
+                ZoneTitle("Zone \(tags.noun)s")
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(visible) { tag in
@@ -31,7 +31,7 @@ struct ZoneTagsView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                Button("Add tag") {
+                Button(TagChange.add.title) {
                     if let pending { commit(pending) }
                     action = .add
                 }
@@ -106,7 +106,7 @@ struct ZoneTagsView: View {
     }
 }
 
-// One saved tag: its name, replace, and delete.
+// One saved key: its name, replace, and delete.
 private struct TagPage: View {
     let tags: ZoneTags
     let id: ZoneTag.ID
@@ -128,11 +128,11 @@ private struct TagPage: View {
                     }
                     VStack(spacing: 0) {
                         Button { action = .replace(id) } label: {
-                            actionRow("Replace tag")
+                            actionRow(TagChange.replace(id).title)
                         }
-                        // The last tag stays, so Zone can always be left.
+                        // The last key stays, so Zone can always be left.
                         Button(role: .destructive) { action = .delete(id) } label: {
-                            actionRow("Delete tag")
+                            actionRow(TagChange.delete(id).title)
                         }
                         .disabled(tags.all.count < 2)
                     }
@@ -148,8 +148,8 @@ private struct TagPage: View {
         .background(Color.zoneBackground)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Color.zoneBackground, for: .navigationBar)
-        .alert("Name this tag", isPresented: $naming) {
-            TextField("Desk, Keychain", text: $newName)
+        .alert("Name this \(id.kind.noun)", isPresented: $naming) {
+            TextField(id.kind == .nfc ? "Desk, Keychain" : "Book, Cereal box", text: $newName)
             Button("Cancel", role: .cancel) {}
             Button("Save") { tags.rename(id, to: newName) }
         }
@@ -174,9 +174,10 @@ enum TagChange: Identifiable, Hashable {
 
     var title: String {
         switch self {
-        case .add: "Add tag"
-        case .replace: "Replace tag"
-        case .delete: "Delete tag"
+        // A new key can be a tag or a barcode.
+        case .add: "Add key"
+        case .replace(let id): "Replace \(id.kind.noun)"
+        case .delete(let id): "Delete \(id.kind.noun)"
         }
     }
 }

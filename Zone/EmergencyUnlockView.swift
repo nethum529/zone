@@ -168,7 +168,7 @@ private struct EmergencyUnlockView: View {
     private var exhausted: some View {
         Group {
             if let reset = Calendar.current.dateInterval(of: .month, for: .now)?.end {
-                Text("3 more on \(reset.formatted(.dateTime.month(.wide).day())). You can still leave with your Zone tag.")
+                Text("3 more on \(reset.formatted(.dateTime.month(.wide).day())). You can still leave with your Zone \(store.tags.noun).")
                     .foregroundStyle(Color.zoneMute)
             }
         }

@@ -116,7 +116,7 @@ struct HomeView: View {
 
     // One button for every state, so only its text changes.
     private var action: some View {
-        let title = store.isZoned ? "Scan tag to leave" : "Enter the Zone"
+        let title = store.isZoned ? store.tags.all.leaveTitle : "Enter the Zone"
         return Button {
             Task { await act() }
         } label: {
@@ -130,9 +130,9 @@ struct HomeView: View {
 
     private func act() async {
         if store.isZoned {
-            guard let id = await scanner.scan() else { return }
+            guard let id = await scanner.scan(store.tags.kinds, prompt: { $0.prompt("your Zone") }) else { return }
             guard store.isRegisteredTag(id) else {
-                scanner.errorMessage = "That is not your Zone tag."
+                scanner.errorMessage = "That is not your Zone \(id.kind.noun)."
                 return
             }
             withAnimation(change) { store.leaveZone() }

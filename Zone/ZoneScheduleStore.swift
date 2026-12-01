@@ -99,7 +99,7 @@ final class ZoneScheduleStore {
         let since = defaults.object(forKey: ZoneLock.Keys.zonedSince) as? Date
         if let run = state.run, run.scheduleID == id, run.zonedSince == since,
            run.interval.end > now {
-            throw ScheduleError(message: "Scan your tag on Home to edit this running schedule.")
+            throw ScheduleError(message: "Scan your \(ZoneTag.load(from: defaults).noun) on Home to edit this running schedule.")
         }
     }
 }

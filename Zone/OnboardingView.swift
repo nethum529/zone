@@ -182,8 +182,8 @@ struct OnboardingView: View {
     private func register() async {
         guard store.hasScreenTimeAccess, store.hasBlockedItems, let testedID else { return }
         scanError = nil
-        guard let id = await scanner.scan(prompt: "Hold the top of your iPhone near the tag you tested."), !Task.isCancelled else { return }
-        guard id == testedID else {
+        guard let id = await scanner.scan([.nfc], prompt: { _ in "Hold the top of your iPhone near the tag you tested." }), !Task.isCancelled else { return }
+        guard id == .nfc(testedID) else {
             scanError = "Use the tag you tested. This scan does not match."
             return
         }

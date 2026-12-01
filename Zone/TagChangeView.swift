@@ -6,9 +6,9 @@ struct TagChangeView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var scanner = TagScanner()
     @State private var phase: Phase
-    @State private var verifiedID: String?
-    // The tag that the name step names.
-    @State private var newID: String?
+    @State private var verifiedID: ZoneKey?
+    // The key that the name step names.
+    @State private var newID: ZoneKey?
     @State private var scanning = false
 
     private enum Phase { case verify, change, name }
@@ -22,7 +22,7 @@ struct TagChangeView: View {
     var body: some View {
         NavigationStack {
             if phase == .name, let newID {
-                TagNameForm(name: tags.tag(newID)?.name) { tags.rename(newID, to: $0) } done: { dismiss() }
+                TagNameForm(kind: newID.kind, name: tags.tag(newID)?.name) { tags.rename(newID, to: $0) } done: { dismiss() }
                     .toolbarBackground(Color.zoneBackground, for: .navigationBar)
                     .navigationBarTitleDisplayMode(.inline)
             } else {
@@ -75,7 +75,7 @@ struct TagChangeView: View {
 
     private var title: String {
         switch phase {
-        case .verify: "Scan a saved tag"
+        case .verify: "Scan a saved \(tags.noun)"
         case .change, .name: action.title
         }
     }
@@ -83,11 +83,13 @@ struct TagChangeView: View {
     private var detail: String {
         switch phase {
         case .verify:
-            "Use any saved tag to allow this change."
+            "Use any saved \(tags.noun) to allow this change."
         case .change, .name:
-            action.isDelete
-                ? "Your other tags will still work."
-                : "Hold your iPhone near the new tag."
+            switch action {
+            case .add: "Scan a new NFC tag or a new barcode."
+            case .replace(let id): id.kind.prompt("the new")
+            case .delete: "Your other \(tags.noun)s will still work."
+            }
         }
     }
 
@@ -104,10 +106,10 @@ struct TagChangeView: View {
 
     private func scanOrRemove() async {
         if phase == .verify {
-            guard let id = await scanner.scan(prompt: "Scan a saved tag to allow this change."),
+            guard let id = await scanner.scan(tags.kinds, prompt: { $0.prompt("a saved") }),
                   !Task.isCancelled else { return }
             guard tags.contains(id) else {
-                scanner.errorMessage = "This tag is not saved. Use a saved tag."
+                scanner.errorMessage = "This \(id.kind.noun) is not saved. Use a saved \(id.kind.noun)."
                 return
             }
             verifiedID = id
@@ -116,20 +118,22 @@ struct TagChangeView: View {
         }
 
         do {
-            if case .delete(let id) = action {
+            switch action {
+            case .delete(let id):
                 try tags.delete(id, verifiedBy: verifiedID)
-            } else {
-                guard let id = await scanner.scan(prompt: "Hold your iPhone near the new tag."),
-                      !Task.isCancelled else { return }
-                switch action {
-                case .add: try tags.add(id, verifiedBy: verifiedID)
-                case .replace(let oldID): try tags.replace(oldID, with: id, verifiedBy: verifiedID)
-                case .delete: break
-                }
+            case .add:
+                // A new key can be of each kind.
+                guard let id = await scanNew(ZoneKey.Kind.allCases) else { return }
+                try tags.add(id, verifiedBy: verifiedID)
+                newID = id
+            case .replace(let oldID):
+                // The new key is of the same kind, because it keeps the name and the place.
+                guard let id = await scanNew([oldID.kind]) else { return }
+                try tags.replace(oldID, with: id, verifiedBy: verifiedID)
                 newID = id
             }
             verifiedID = nil
-            // A new tag gets a name next. A deleted tag has nothing to name.
+            // A new key gets a name next. A deleted key has nothing to name.
             if action.isDelete { dismiss() } else { phase = .name }
         } catch {
             if error as? ZoneTagError == .verificationRequired {
@@ -138,5 +142,10 @@ struct TagChangeView: View {
             }
             scanner.errorMessage = error.localizedDescription
         }
+    }
+
+    private func scanNew(_ kinds: [ZoneKey.Kind]) async -> ZoneKey? {
+        guard let id = await scanner.scan(kinds, prompt: { $0.prompt("the new") }), !Task.isCancelled else { return nil }
+        return id
     }
 }
