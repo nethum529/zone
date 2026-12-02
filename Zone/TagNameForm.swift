@@ -22,7 +22,7 @@ struct TagNameForm: View {
                 .foregroundStyle(Color.zoneMute)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 24)
-            Field(name: $name, label: "Name", placeholder: kind == .nfc ? "Desk" : "Book", focusOnAppear: true, onSubmit: saveAndClose)
+            Field(name: $name, kind: kind, label: "Name", placeholder: kind == .nfc ? "Desk" : "Book", focusOnAppear: true, onSubmit: saveAndClose)
                 .padding(.horizontal, 24)
                 .padding(.top, 12)
             Spacer(minLength: 24)
@@ -50,6 +50,7 @@ struct TagNameForm: View {
 
     struct Field: View {
         @Binding var name: String
+        let kind: ZoneKey.Kind
         let label: String
         let placeholder: String
         var focusOnAppear = false
@@ -66,7 +67,7 @@ struct TagNameForm: View {
                     .focused($editing)
                     .submitLabel(.done)
                     .onSubmit { editing = false; onSubmit?() }
-                    .accessibilityLabel("Tag name")
+                    .accessibilityLabel("\(kind.noun.capitalized) name")
             }
             .font(.zone(size: 17))
             .frame(height: 52)
