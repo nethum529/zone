@@ -35,12 +35,15 @@ struct BarcodeScanPage: View {
     let prompt: String
     let finish: (Result<ZoneKey?, any Error>) -> Void
     @State private var allowed = false
+    // A problem that stops the scan before the camera starts. It shows on this page,
+    // because an alert does not show while this page opens.
+    @State private var problem: BarcodeReaderError?
 
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 ZoneTitle("Scan barcode")
-                Text(prompt)
+                Text(problem?.localizedDescription ?? prompt)
                     .foregroundStyle(Color.zoneMute)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 24)
@@ -69,12 +72,12 @@ struct BarcodeScanPage: View {
         .preferredColorScheme(.dark)
         .task {
             guard DataScannerViewController.isSupported else {
-                finish(.failure(BarcodeReaderError.unavailable))
+                problem = .unavailable
                 return
             }
             // The first scan shows the iOS camera question.
             guard await AVCaptureDevice.requestAccess(for: .video) else {
-                finish(.failure(BarcodeReaderError.cameraDenied))
+                problem = .cameraDenied
                 return
             }
             allowed = true
