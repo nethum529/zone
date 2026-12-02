@@ -103,8 +103,8 @@ private struct MainView: View {
 @Observable
 final class TagScanner {
     var errorMessage: String?
-    // The kinds the user chooses from now. The choice shows while this is set.
-    private(set) var choices: [ZoneKey.Kind]?
+    // The kinds the user chooses from now. The choice page shows while this is set.
+    private(set) var choices: KindChoice?
     // The camera page shows while this is set.
     private(set) var barcodeScan: BarcodeScan?
     private let reader = TagReader()
@@ -114,6 +114,11 @@ final class TagScanner {
     #if DEBUG && targetEnvironment(simulator)
     let simulatedScan = SimulatedTagScan()
     #endif
+
+    struct KindChoice: Identifiable {
+        let id = UUID()
+        let kinds: [ZoneKey.Kind]
+    }
 
     struct BarcodeScan: Identifiable {
         let id = UUID()
@@ -161,7 +166,7 @@ final class TagScanner {
     private func choose(from kinds: [ZoneKey.Kind]) async -> ZoneKey.Kind? {
         await withCheckedContinuation { continuation in
             choice = continuation
-            choices = kinds
+            choices = KindChoice(kinds: kinds)
         }
     }
 
@@ -210,14 +215,11 @@ extension View {
         } message: {
             Text(scanner.errorMessage ?? "")
         }
-        .confirmationDialog("What do you scan?", isPresented: Binding(
-            get: { scanner.choices != nil },
-            set: { if !$0 { scanner.choose(nil) } }
-        ), titleVisibility: .visible) {
-            ForEach(scanner.choices ?? [], id: \.self) { kind in
-                Button(kind.title) { scanner.choose(kind) }
-            }
-            Button("Cancel", role: .cancel) { scanner.choose(nil) }
+        .sheet(item: Binding(
+            get: { scanner.choices },
+            set: { if $0 == nil { scanner.choose(nil) } }
+        )) { choice in
+            KeyKindSheet(kinds: choice.kinds) { scanner.choose($0) }
         }
         .sheet(item: Binding(
             get: { scanner.barcodeScan },
@@ -233,5 +235,36 @@ extension View {
         #if DEBUG && targetEnvironment(simulator)
         .modifier(SimulatedTagScanPresenter(scan: scanner.simulatedScan))
         #endif
+    }
+}
+
+// The user chooses what to scan. The page has the look of the other choice pages.
+private struct KeyKindSheet: View {
+    let kinds: [ZoneKey.Kind]
+    let choose: (ZoneKey.Kind?) -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                ZoneTitle("What do you scan?")
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(kinds, id: \.self) { kind in
+                            Button { choose(kind) } label: { ZoneRow(kind.title, value: "") }
+                        }
+                    }
+                    .buttonStyle(ZoneRowStyle())
+                    .padding(.horizontal, 24)
+                    .padding(.top, 24)
+                }
+            }
+            .schedulePage()
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Cancel") { choose(nil) }
+                }
+            }
+        }
+        .presentationDetents([.medium])
     }
 }
