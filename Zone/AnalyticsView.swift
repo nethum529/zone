@@ -55,7 +55,6 @@ struct AnalyticsView: View {
             RiseText(zoneTimeText(day?.time ?? shown.reduce(0) { $0 + $1.time }))
                 .font(.zone(size: 44, weight: .semibold))
                 .tracking(-1)
-                .monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 16)
                 .padding(.horizontal, 24)
