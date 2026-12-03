@@ -1,275 +1,232 @@
-import Charts
 import SwiftUI
 
+// The ease out of the Analytics motion.
+private let easeOut = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.2, y: 0.7), endControlPoint: UnitPoint(x: 0.2, y: 1))
+
+private func fade(_ duration: TimeInterval, reduceMotion: Bool) -> Animation? {
+    reduceMotion ? nil : .timingCurve(easeOut, duration: duration)
+}
+
+// The total of a week, or of the day the user taps. Swipe for the 3 weeks before.
 struct AnalyticsView: View {
     @Environment(ZoneStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    // The row with its chart open. Only one is open at a time.
-    @State private var open: BarsKind?
+    // The shown week. 3 is the newest.
+    @State private var week: Int? = 3
+    // The start of the picked day.
+    @State private var picked: Date?
+    // Each touch starts the wait before a picked day goes back to its week.
+    @State private var touches = 0
 
     var body: some View {
         VStack(spacing: 0) {
             ZoneTitle("Analytics")
             // Update every minute, so the current session counts as it runs.
             TimelineView(.periodic(from: .now, by: 60)) { context in
-                let stats = ZoneStats(sessions: store.sessions(at: context.date), now: context.date)
-                ScrollView {
-                    page(stats)
-                        .padding(.horizontal, 24)
-                        .padding(.top, 16)
-                        .padding(.bottom, 24)
-                }
-                .scrollIndicators(.hidden)
-                .scrollBounceBehavior(.basedOnSize)
+                page(ZoneStats(sessions: store.sessions(at: context.date), now: context.date))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.zoneBackground)
+        .simultaneousGesture(TapGesture().onEnded { touches += 1 })
+        // Opening the tab or the app always shows the newest week.
+        .onAppear(perform: reset)
+        .onChange(of: scenePhase) {
+            if scenePhase == .active { reset() }
+        }
+        .onChange(of: week) { picked = nil }
+        .onChange(of: picked) { touches += 1 }
+        .task(id: touches) {
+            guard picked != nil, (try? await Task.sleep(for: .seconds(2.8))) != nil else { return }
+            picked = nil
+        }
     }
 
     private func page(_ stats: ZoneStats) -> some View {
-        let week = stats.lastWeek
-        let lengths = stats.weekSessions.map(\.duration)
-        let averageSession = zoneTimeText(lengths.isEmpty ? 0 : lengths.reduce(0, +) / Double(lengths.count))
-        let longestSession = zoneTimeText(lengths.max() ?? 0)
-        let change = changeText(week, from: stats.weekBefore).map { ", \($0.lowercased()) from the 7 before" } ?? ""
+        let days = stats.lastDays(28)
+        let weeks = stride(from: 0, to: days.count, by: 7).map { Array(days[$0..<$0 + 7]) }
+        // The same scale on every week, so weeks compare.
+        let top = max(3600, days.map(\.time).max() ?? 0) * 1.1
+        let index = week ?? 3
+        let shown = weeks[index]
+        let day = shown.first { $0.day == picked }
         return VStack(spacing: 0) {
-            Readout(value: zoneTimeText(week), detail: "Time in the Zone, last 7 days\(change)")
-            VStack(spacing: 0) {
-                section(.hours, "Today", value: zoneTimeText(stats.today), stats: stats)
-                section(.week, "Average a day", value: zoneTimeText(week / 7), stats: stats)
-                section(.month, "This month", value: zoneTimeText(stats.monthSoFar), note: changeText(stats.monthSoFar, from: stats.lastMonthSoFar), stats: stats)
-            }
-            .buttonStyle(ZoneRowStyle())
-            .padding(.bottom, 20)
-            ZoneRow("Average session", value: averageSession) { EmptyView() }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Average session, time in the Zone")
-                .accessibilityValue(averageSession)
-            ZoneRow("Longest session", value: longestSession) { EmptyView() }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Longest session, time in the Zone")
-                .accessibilityValue(longestSession)
-        }
-    }
-
-    // A row that opens its chart under it.
-    private func section(_ kind: BarsKind, _ label: String, value: String, note: String? = nil, stats: ZoneStats) -> some View {
-        let isOpen = open == kind
-        return VStack(spacing: 0) {
-            Button {
-                // With reduced motion the chart shows at once.
-                withAnimation(reduceMotion ? nil : .smooth(duration: isOpen ? 0.35 : 0.45)) {
-                    open = isOpen ? nil : kind
-                }
-            } label: {
-                ZoneRow(label, value: value, note: note) {
-                    ZoneCaret().rotationEffect(.degrees(isOpen ? 90 : 0))
-                }
-            }
-            .accessibilityLabel("\(label), time in the Zone")
-            .accessibilityValue("\(value)\(note.map { ", \($0)" } ?? "")\(isOpen ? ", chart shown" : "")")
-            // The chart slides down from under the row, inside the space that opens.
-            VStack(spacing: 0) {
-                if isOpen {
-                    Bars(kind: kind, items: items(kind, stats))
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-            }
-            .clipped()
-        }
-    }
-
-    private func items(_ kind: BarsKind, _ stats: ZoneStats) -> [(day: Date, time: TimeInterval)] {
-        switch kind {
-        case .hours: stats.hours(on: stats.now).map { ($0.hour, $0.time) }
-        case .week: stats.lastDays(7)
-        case .month: stats.monthDays()
-        }
-    }
-
-    // "Up 12%" or "Down 5%". Nothing when there is no time to compare with.
-    private func changeText(_ time: TimeInterval, from before: TimeInterval) -> String? {
-        guard before > 0 else { return nil }
-        let percent = Int(((time - before) / before * 100).rounded())
-        return percent >= 0 ? "Up \(percent)%" : "Down \(-percent)%"
-    }
-}
-
-private let bubbleAnimation = Animation.smooth(duration: 0.3)
-
-private extension View {
-    // The bubble is a tooltip: it goes away by itself.
-    func hidesSelection(_ selected: Binding<Date?>) -> some View {
-        task(id: selected.wrappedValue) {
-            guard selected.wrappedValue != nil,
-                  (try? await Task.sleep(for: .seconds(1.5))) != nil
-            else { return }
-            withAnimation(bubbleAnimation) { selected.wrappedValue = nil }
-        }
-    }
-
-    // Grows out of the bar it points at. With reduced motion it only fades.
-    func bubbleTransition(reduceMotion: Bool) -> some View {
-        transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.8, anchor: .bottom)))
-    }
-}
-
-private struct Readout: View {
-    let value: String
-    let detail: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value)
-                .font(.zone(size: 40, weight: .semibold))
+            RiseText(zoneTimeText(day?.time ?? shown.reduce(0) { $0 + $1.time }))
+                .font(.zone(size: 44, weight: .semibold))
                 .tracking(-1)
-                .monospacedDigit()
-            Text(detail)
-                .font(.zone(size: 15))
-                .foregroundStyle(Color.zoneMute)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 16)
+                .padding(.horizontal, 24)
+            HStack {
+                RiseText(day.map { dayName($0.day) } ?? weekName(shown, newest: index == 3))
+                    .foregroundStyle(Color.zoneMute)
+                Spacer()
+                Button("Show week") { picked = nil }
+                    .buttonStyle(.plain)
+                    .frame(maxHeight: .infinity)
+                    .padding(.leading, 16)
+                    .contentShape(.rect)
+                    .opacity(picked == nil ? 0 : 1)
+                    .allowsHitTesting(picked != nil)
+                    .accessibilityHidden(picked == nil)
+                    .animation(fade(0.22, reduceMotion: reduceMotion), value: picked)
+            }
+            .font(.zone(size: 17, weight: .semibold))
+            .frame(height: 44)
+            .padding(.top, 4)
+            .padding(.horizontal, 24)
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ForEach(weeks.indices, id: \.self) { number in
+                        WeekChart(days: weeks[number], top: top, picked: $picked)
+                            .padding(.horizontal, 24)
+                            .containerRelativeFrame(.horizontal)
+                            .id(number)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollIndicators(.hidden)
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $week)
+            .defaultScrollAnchor(.trailing)
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting { touches += 1 }
+            }
+            .padding(.top, 16)
+            // The page dots. VoiceOver pages with a three finger swipe.
+            HStack(spacing: 8) {
+                ForEach(weeks.indices, id: \.self) { dot in
+                    Circle()
+                        .fill(dot == index ? Color.zoneMute : Color.zoneTrack)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .padding(.top, 16)
+            .padding(.bottom, 28)
+            .accessibilityHidden(true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(minHeight: 84, alignment: .top)
-        .accessibilityElement(children: .combine)
+    }
+
+    private func reset() {
+        week = 3
+        picked = nil
+    }
+
+    // "Last 7 days", "30 Oct to 5 Nov" or "6 to 12 Nov".
+    private func weekName(_ days: [(day: Date, time: TimeInterval)], newest: Bool) -> String {
+        guard !newest, let first = days.first?.day, let last = days.last?.day else { return "Last 7 days" }
+        let start = Calendar.current.isDate(first, equalTo: last, toGranularity: .month)
+            ? first.formatted(.dateTime.day())
+            : dayMonth(first)
+        return "\(start) to \(dayMonth(last))"
     }
 }
 
-// The total and its hour or day, shown over the bar the user taps.
-private struct Bubble: View {
-    let time: TimeInterval
-    let label: String
-
-    var body: some View {
-        VStack(spacing: 1) {
-            Text(zoneTimeText(time))
-                .font(.zone(size: 16, weight: .bold))
-                .monospacedDigit()
-            Text(label)
-                .font(.zone(size: 12))
-        }
-        .foregroundStyle(Color.zoneBackground)
-        .fixedSize()
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color.zoneInk, in: .rect(cornerRadius: 10))
-    }
+// "Today" or "Wed 18 Nov".
+private func dayName(_ day: Date) -> String {
+    Calendar.current.isDateInToday(day) ? "Today" : "\(day.formatted(.dateTime.weekday(.abbreviated))) \(dayMonth(day))"
 }
 
-// The three charts: the hours of today, the last 7 days, and the days of this month.
-private enum BarsKind {
-    case hours, week, month
-
-    var unit: Calendar.Component { self == .hours ? .hour : .day }
-
-    // From the start of a bar to its middle.
-    var half: TimeInterval { self == .hours ? 1800 : 12 * 3600 }
-
-    func label(_ date: Date) -> String {
-        switch self {
-        case .hours: date.formatted(.dateTime.hour())
-        case .week, .month: Calendar.current.isDateInToday(date) ? "Today" : date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
-        }
-    }
+private func dayMonth(_ day: Date) -> String {
+    "\(day.formatted(.dateTime.day())) \(day.formatted(.dateTime.month(.abbreviated)))"
 }
 
-// Bars like Screen Time. The week has a line at the daily average. Tap a bar for its total.
-private struct Bars: View {
-    let kind: BarsKind
-    let items: [(day: Date, time: TimeInterval)]
-    @State private var selected: Date?
+// New text fades in and rises 6 pt. The same text does not move.
+private struct RiseText: View {
+    let text: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    init(_ text: String) { self.text = text }
+
     var body: some View {
-        let average = items.reduce(0) { $0 + $1.time } / Double(max(1, items.count))
-        // Room above the tallest bar for the bubble.
-        let top = max(1, (items.map(\.time).max() ?? 0) / 3600) * 1.3
-        let radius: CGFloat = kind == .week ? 5 : 3
-        Chart {
-            ForEach(items, id: \.day) { item in
-                BarMark(
-                    x: .value("Time", item.day, unit: kind.unit),
-                    y: .value("Time in the Zone (hours)", item.time / 3600)
-                )
-                .foregroundStyle(Color.zoneBone)
-                .clipShape(UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: 1, bottomTrailingRadius: 1, topTrailingRadius: radius))
-                .opacity(selected == nil || selected == item.day ? 1 : 0.35)
-                .accessibilityLabel("\(kind.label(item.day)), time in the Zone")
-                .accessibilityValue(zoneTimeText(item.time))
+        Text(text)
+            .keyframeAnimator(initialValue: 1.0, trigger: text) { content, shown in
+                content
+                    .opacity(shown)
+                    .offset(y: (1 - shown) * 6)
+            } keyframes: { _ in
+                // With reduced motion the text stays in place.
+                MoveKeyframe(reduceMotion ? 1.0 : 0.0)
+                LinearKeyframe(1.0, duration: 0.26, timingCurve: easeOut)
             }
-            if kind == .week {
-                RuleMark(y: .value("Average", average / 3600))
-                    .foregroundStyle(Color.zoneBone.opacity(0.5))
-                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
-                    .accessibilityLabel("Average a day, time in the Zone")
-                    .accessibilityValue(zoneTimeText(average))
-            }
-        }
-        .chartXScale(range: .plotDimension(padding: 16))
-        .chartYScale(domain: 0...top)
-        .chartYAxis(.hidden)
-        .chartXAxis { xAxis }
-        .chartOverlay { proxy in
-            GeometryReader { geo in
-                Rectangle()
-                    .fill(.clear)
+    }
+}
+
+// Seven bars with a line at each whole hour. Tap a day to pick it. Tap empty space for the week.
+private struct WeekChart: View {
+    let days: [(day: Date, time: TimeInterval)]
+    // The time at the top of the chart.
+    let top: TimeInterval
+    @Binding var picked: Date?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    // The height of the weekday letters under the bars.
+    private let axis: CGFloat = 26
+
+    var body: some View {
+        GeometryReader { geo in
+            let plot = max(0, geo.size.height - axis)
+            ZStack(alignment: .topLeading) {
+                Color.clear
                     .contentShape(.rect)
-                    .onTapGesture { location in
-                        guard let plot = proxy.plotFrame else { return }
-                        let x = location.x - geo[plot].origin.x
-                        guard let date: Date = proxy.value(atX: x),
-                              let start = Calendar.current.dateInterval(of: kind.unit, for: date)?.start,
-                              let item = items.first(where: { $0.day == start }),
-                              // An hour with no time has no bar to point at.
-                              kind != .hours || item.time > 0
-                        else { return }
-                        withAnimation(bubbleAnimation) { selected = selected == start ? nil : start }
-                    }
-                if let selected, let item = items.first(where: { $0.day == selected }), let plot = proxy.plotFrame,
-                   let x = proxy.position(forX: selected.addingTimeInterval(kind.half)),
-                   let y = proxy.position(forY: item.time / 3600) {
-                    let frame = geo[plot]
-                    // A point on top of the bar. The bubble sits above it and stays inside the chart.
-                    Color.clear
-                        .frame(width: 0, height: 0)
-                        .overlay(alignment: .bottom) {
-                            Bubble(time: item.time, label: kind.label(item.day))
-                                .padding(.bottom, 6)
+                    .onTapGesture { picked = nil }
+                ForEach(lines, id: \.self) { hours in
+                    let y = plot * (1 - hours * 3600 / top)
+                    Rectangle()
+                        .fill(Color.zoneTrack)
+                        .frame(height: 1)
+                        .overlay(alignment: .bottomTrailing) {
+                            if hours > 0 {
+                                Text("\(Int(hours))h")
+                                    .font(.zone(size: 12))
+                                    .foregroundStyle(Color.zoneMute)
+                                    .padding(.bottom, 2)
+                            }
                         }
-                        .offset(x: frame.minX + min(max(x, 48), frame.width - 48), y: frame.minY + y)
-                        .bubbleTransition(reduceMotion: reduceMotion)
+                        .offset(y: y)
                 }
-            }
-        }
-        .frame(height: 150)
-        .padding(.top, 24)
-        .padding(.bottom, 16)
-        .hidesSelection($selected)
-        .accessibilityLabel("Time in the Zone")
-    }
-
-    private var axisDates: [Date] {
-        let step = switch kind {
-        case .hours: 6
-        case .week: 1
-        case .month: 7
-        }
-        return stride(from: 0, to: items.count, by: step).map { items[$0].day.addingTimeInterval(kind.half) }
-    }
-
-    @AxisContentBuilder private var xAxis: some AxisContent {
-        // Align labels with the bar centers, rather than with the gaps between labels.
-        AxisMarks(preset: .aligned, values: axisDates) { value in
-            AxisValueLabel(centered: false, anchor: .top, horizontalSpacing: 0) {
-                if let date = value.as(Date.self) {
-                    switch kind {
-                    case .hours: Text(date, format: .dateTime.hour())
-                    case .week: Text(date, format: .dateTime.weekday(.narrow))
-                    case .month: Text(date, format: .dateTime.day())
+                .accessibilityHidden(true)
+                HStack(spacing: 10) {
+                    ForEach(days, id: \.day) { item in
+                        column(item, plot: plot)
                     }
                 }
+                .padding(.trailing, 32)
             }
-            .foregroundStyle(Color.zoneMute)
         }
+        .animation(fade(0.25, reduceMotion: reduceMotion), value: picked)
+    }
+
+    // The whole hours with a line: about 4 at most, 0 included.
+    private var lines: [Double] {
+        let step = max(1, (top / 3600 / 4).rounded(.up))
+        return Array(stride(from: 0, through: top / 3600, by: step))
+    }
+
+    // The bar and its weekday letter. The whole column is the tap target.
+    private func column(_ item: (day: Date, time: TimeInterval), plot: CGFloat) -> some View {
+        let isPicked = picked == item.day
+        return Button {
+            picked = isPicked ? nil : item.day
+        } label: {
+            VStack(spacing: 0) {
+                UnevenRoundedRectangle(topLeadingRadius: 5, bottomLeadingRadius: 1, bottomTrailingRadius: 1, topTrailingRadius: 5)
+                    .fill(Color.zoneBone)
+                    .frame(height: plot * item.time / top)
+                    .frame(maxHeight: plot, alignment: .bottom)
+                    .opacity(picked == nil || isPicked ? 1 : 0.35)
+                Text(item.day, format: .dateTime.weekday(.narrow))
+                    .font(.zone(size: 13, weight: isPicked ? .semibold : .regular))
+                    .foregroundStyle(isPicked ? Color.zoneInk : Color.zoneMute)
+                    .frame(maxWidth: .infinity, minHeight: axis, alignment: .bottom)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(dayName(item.day)), time in the Zone")
+        .accessibilityValue(zoneTimeText(item.time))
+        .accessibilityAddTraits(isPicked ? .isSelected : [])
     }
 }

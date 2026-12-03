@@ -14,7 +14,7 @@ Zone is an app blocker for iPhone. Tap a button to enter the Zone, and the apps 
 - Blocks apps and websites with Screen Time.
 - Leave only with your own tag. Zone checks the tag chip ID, so a copy of the sticker does not work.
 - Super Zone locks again some minutes after you leave, also when the app is closed.
-- Analytics shows your time in the Zone for each day of the month and for the last 7 days. Tap a day to see its total.
+- Analytics shows your time in the Zone for each of the last 7 days. Swipe to see the 3 weeks before. Tap a day to see its total.
 
 ## Install
 
