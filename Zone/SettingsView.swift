@@ -17,7 +17,7 @@ struct SettingsView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     Button { showingTags = true } label: {
-                        row("Zone tags", value: tagSummary)
+                        row("Zone \(store.tags.noun)s", value: tagSummary)
                     }
                     Button { showingProfiles = true } label: {
                         row("Profiles", value: store.profiles.current.name)

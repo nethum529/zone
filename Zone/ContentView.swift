@@ -98,35 +98,84 @@ private struct MainView: View {
     }
 }
 
-// Scans the tag and shows what went wrong, if anything.
+// Scans a key, an NFC tag or a barcode, and shows what went wrong, if anything.
 @MainActor
 @Observable
 final class TagScanner {
     var errorMessage: String?
+    // The kinds the user chooses from now. The choice page shows while this is set.
+    private(set) var choices: KindChoice?
+    // The camera page shows while this is set.
+    private(set) var barcodeScan: BarcodeScan?
     private let reader = TagReader()
     private var isScanning = false
+    private var choice: CheckedContinuation<ZoneKey.Kind?, Never>?
+    private var barcode: CheckedContinuation<Result<ZoneKey?, any Error>, Never>?
     #if DEBUG && targetEnvironment(simulator)
     let simulatedScan = SimulatedTagScan()
     #endif
 
-    // Returns nil when the scan failed or the user closed the scan sheet.
-    func scan(prompt: String = "Hold your phone near your Zone tag.") async -> String? {
-        await scan(prompt: prompt, reads: 1, reportTimeout: false)?.first
+    struct KindChoice: Identifiable {
+        let id = UUID()
+        let kinds: [ZoneKey.Kind]
     }
 
-    // Reads the tag twice in one sheet. Card tests also report a timeout.
-    func scanTwice(prompt: String) async -> [String]? {
-        await scan(prompt: prompt, reads: 2, reportTimeout: true)
+    struct BarcodeScan: Identifiable {
+        let id = UUID()
+        let prompt: String
     }
 
-    private func scan(prompt: String, reads: Int, reportTimeout: Bool) async -> [String]? {
+    // Scans one key of one of the given kinds. With two kinds, the user chooses the kind first.
+    // Returns nil when the scan failed or the user closed the scan page.
+    func scan(_ kinds: [ZoneKey.Kind], prompt: (ZoneKey.Kind) -> String) async -> ZoneKey? {
         // A second tap while a scan runs does nothing.
         guard !isScanning else { return nil }
         isScanning = true
         defer { isScanning = false }
+        guard let kind = kinds.count > 1 ? await choose(from: kinds) : kinds.first else { return nil }
+        switch kind {
+        case .nfc:
+            return await readTag(prompt: prompt(kind), reads: 1, reportTimeout: false)?.first.map { .nfc($0) }
+        case .barcode:
+            return await readBarcode(prompt: prompt(kind))
+        }
+    }
+
+    // Reads an NFC tag twice in one sheet. Card tests also report a timeout.
+    func scanTwice(prompt: String) async -> [String]? {
+        guard !isScanning else { return nil }
+        isScanning = true
+        defer { isScanning = false }
+        return await readTag(prompt: prompt, reads: 2, reportTimeout: true)
+    }
+
+    func choose(_ kind: ZoneKey.Kind?) {
+        let pending = choice
+        choice = nil
+        choices = nil
+        pending?.resume(returning: kind)
+    }
+
+    func finishBarcode(_ result: Result<ZoneKey?, any Error>) {
+        let pending = barcode
+        barcode = nil
+        barcodeScan = nil
+        pending?.resume(returning: result)
+    }
+
+    private func choose(from kinds: [ZoneKey.Kind]) async -> ZoneKey.Kind? {
+        await withCheckedContinuation { continuation in
+            choice = continuation
+            choices = KindChoice(kinds: kinds)
+        }
+    }
+
+    private func readTag(prompt: String, reads: Int, reportTimeout: Bool) async -> [String]? {
         do {
             #if DEBUG && targetEnvironment(simulator)
-            return try await simulatedScan.scan(prompt: prompt, reads: reads)
+            return try await simulatedScan.scan(.nfc, prompt: prompt, reads: reads)?.map {
+                if case .nfc(let id) = $0 { id } else { "" }
+            }
             #else
             return try await reader.scan(prompt: prompt, reads: reads)
             #endif
@@ -141,6 +190,22 @@ final class TagScanner {
             return nil
         }
     }
+
+    private func readBarcode(prompt: String) async -> ZoneKey? {
+        do {
+            #if DEBUG && targetEnvironment(simulator)
+            return try await simulatedScan.scan(.barcode, prompt: prompt, reads: 1)?.first
+            #else
+            return try await withCheckedContinuation { continuation in
+                barcode = continuation
+                barcodeScan = BarcodeScan(prompt: prompt)
+            }.get()
+            #endif
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
 }
 
 extension View {
@@ -150,8 +215,56 @@ extension View {
         } message: {
             Text(scanner.errorMessage ?? "")
         }
+        .sheet(item: Binding(
+            get: { scanner.choices },
+            set: { if $0 == nil { scanner.choose(nil) } }
+        )) { choice in
+            KeyKindSheet(kinds: choice.kinds) { scanner.choose($0) }
+        }
+        .sheet(item: Binding(
+            get: { scanner.barcodeScan },
+            set: { if $0 == nil { scanner.finishBarcode(.success(nil)) } }
+        )) { scan in
+            BarcodeScanPage(prompt: scan.prompt) { scanner.finishBarcode($0) }
+        }
+        // A page that goes away ends its scan.
+        .onDisappear {
+            scanner.choose(nil)
+            scanner.finishBarcode(.success(nil))
+        }
         #if DEBUG && targetEnvironment(simulator)
         .modifier(SimulatedTagScanPresenter(scan: scanner.simulatedScan))
         #endif
+    }
+}
+
+// The user chooses what to scan. The page has the look of the other choice pages.
+private struct KeyKindSheet: View {
+    let kinds: [ZoneKey.Kind]
+    let choose: (ZoneKey.Kind?) -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                ZoneTitle("What do you scan?")
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(kinds, id: \.self) { kind in
+                            Button { choose(kind) } label: { ZoneRow(kind.title, value: "") }
+                        }
+                    }
+                    .buttonStyle(ZoneRowStyle())
+                    .padding(.horizontal, 24)
+                    .padding(.top, 24)
+                }
+            }
+            .schedulePage()
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Cancel") { choose(nil) }
+                }
+            }
+        }
+        .presentationDetents([.medium])
     }
 }

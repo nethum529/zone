@@ -60,7 +60,7 @@ struct ScheduleEditorView: View {
                         .padding(.top, 24)
 
                         if isRunning {
-                            note("Scan your tag on Home to edit this running schedule.")
+                            note("Scan your \(zone.tags.noun) on Home to edit this running schedule.")
                         } else if let message = validationMessage {
                             note(message)
                         }

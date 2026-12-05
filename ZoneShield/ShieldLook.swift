@@ -19,8 +19,8 @@ enum ShieldLook {
     static let title = "In the Zone"
     static let button = "Close"
 
-    // The same words as the Home button.
-    static let subtitle = "Scan tag to leave"
+    // The same words as the Home button. They name the kind of the saved keys.
+    static var subtitle: String { ZoneTag.load(from: ZoneLock.defaults).leaveTitle }
 
     // The bone Zone mark on a clear background. ShieldIcon.png is a 3x image, so it shows at
     // 72 pt on every device: the mark from the app icon, 156 px wide, centred in 216 px.

@@ -129,7 +129,7 @@ final class ZoneStore {
         }
     }
 
-    func registerTag(_ id: String, name: String?) throws {
+    func registerTag(_ id: ZoneKey, name: String?) throws {
         #if DEBUG
         if isReplayingSetup, tags.contains(id) {
             if let name { tags.rename(id, to: name) }
@@ -178,7 +178,7 @@ final class ZoneStore {
     }
     #endif
 
-    func isRegisteredTag(_ id: String) -> Bool {
+    func isRegisteredTag(_ id: ZoneKey) -> Bool {
         tags.contains(id)
     }
 

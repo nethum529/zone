@@ -4,7 +4,7 @@ import Testing
 
 struct ShieldLookTests {
     @Test func subtitleOnlySaysHowToLeave() {
-        #expect(ShieldLook.subtitle == "Scan tag to leave")
+        #expect([ZoneTag(id: .nfc("tag"))].leaveTitle == "Scan tag to leave")
     }
 
     @Test func iconLoadsAtFixedSize() throws {

@@ -1,7 +1,8 @@
 import FamilyControls
 import SwiftUI
 
-// Test the tag before setup. Only the final scan saves it and starts a Zone.
+// Test the key before setup. Only the final scan saves it and starts a Zone.
+// A key is an NFC tag or a barcode.
 struct OnboardingView: View {
     @Environment(ZoneStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -9,11 +10,11 @@ struct OnboardingView: View {
     @State private var scanner = TagScanner()
     @State private var scanning = false
     @State private var picking = false
-    @State private var testedID: String?
+    @State private var testedKey: ZoneKey?
     @State private var tagName = ""
     @State private var scanError: String?
 
-    private enum Step { case ready, test, verified, failed(TestFailure), purchase, access, profile, scan }
+    private enum Step { case ready, test(ZoneKey.Kind), verified, failed(TestFailure), purchase, access, profile, scan }
     private enum TestFailure { case unreadable, mismatch }
     private let amazonTags = URL(string: "https://www.amazon.com/s?k=NTAG215+NFC+tags")!
 
@@ -22,7 +23,7 @@ struct OnboardingView: View {
             ZStack(alignment: .topLeading) {
                 switch step {
                 case .ready: ready
-                case .test: cardTest
+                case .test(let kind): testPage(kind)
                 case .verified: verified
                 case .failed(let reason): failed(reason)
                 case .purchase: purchase
@@ -59,39 +60,66 @@ struct OnboardingView: View {
         .tagScanAlert(scanner)
         .task(id: scanning) {
             guard scanning else { return }
-            if case .scan = step { await register() } else { await testCard() }
+            if case .scan = step {
+                await register()
+            } else if case .test(let kind) = step {
+                await testKey(kind)
+            }
             scanning = false
         }
     }
 
     private var ready: some View {
-        page("Have a tag?", "Scan a tag to block apps. Scan it again to leave. You may already have one.") {
-            VStack(spacing: 12) {
-                Button("Test my card or tag", action: startTest)
-                secondary("I need a tag") { go(to: .purchase) }
-            }
+        page("Choose your key", "Scan a key to block apps. Scan it again to leave. An NFC tag cannot be copied. A barcode on a book or a food box is free, but a photo of it also scans.") {
+            secondary("I need a tag") { go(to: .purchase) }
         } rows: {
             VStack(spacing: 0) {
-                ZoneRow("NFC sticker or key fob", value: "") { EmptyView() }
-                ZoneRow("amiibo figure or card", value: "") { EmptyView() }
-                ZoneRow("Student or work ID", value: "") { EmptyView() }
-                ZoneRow("Transit or old hotel card", value: "") { EmptyView() }
+                plainRow(ZoneKey.Kind.nfc.title) { startTest(.nfc) }
+                plainRow(ZoneKey.Kind.barcode.title) { startTest(.barcode) }
             }
         }
     }
 
-    private var cardTest: some View {
-        page("Test your card", "Hold one card near the top of your iPhone. This test does not block apps or change the card.") {
-            Button("Scan card") { scanning = true }
-                .disabled(scanning)
+    @ViewBuilder
+    private func testPage(_ kind: ZoneKey.Kind) -> some View {
+        switch kind {
+        case .nfc:
+            page("Test your card", "Hold one card near the top of your iPhone. This test does not block apps or change the card.") {
+                Button("Scan card") { scanning = true }
+                    .disabled(scanning)
+            } rows: {
+                VStack(spacing: 0) {
+                    ZoneRow("NFC sticker or key fob", value: "") { EmptyView() }
+                    ZoneRow("amiibo figure or card", value: "") { EmptyView() }
+                    ZoneRow("Student or work ID", value: "") { EmptyView() }
+                    ZoneRow("Transit or old hotel card", value: "") { EmptyView() }
+                }
+            }
+        case .barcode:
+            page("Test your barcode", "Point the camera at one barcode on something you keep. This test does not block apps.") {
+                Button("Scan barcode") { scanning = true }
+                    .disabled(scanning)
+            } rows: {
+                VStack(spacing: 0) {
+                    ZoneRow("Book", value: "") { EmptyView() }
+                    ZoneRow("Food box or can", value: "") { EmptyView() }
+                    ZoneRow("QR code", value: "") { EmptyView() }
+                }
+            }
         }
     }
 
     private var verified: some View {
-        page("This tag is ready", "It read the same ID each time. Keep this tag. You will use it to leave a Zone.") {
+        let kind = testedKind
+        return page(
+            "This \(kind.noun) is ready",
+            kind == .nfc
+            ? "It read the same ID each time. Keep this tag. You will use it to leave a Zone."
+            : "Keep the item with this barcode. You will use it to leave a Zone."
+        ) {
             Button("Continue") { go(to: .access) }
         } rows: {
-            plainRow("Test another card", action: startTest)
+            plainRow(kind == .nfc ? "Test another card" : "Test another barcode") { startTest(kind) }
         }
     }
 
@@ -100,10 +128,10 @@ struct OnboardingView: View {
              reason == .mismatch
              ? "This card shows a new ID at each read, so Zone cannot use it. Try another tag."
              : "Hold one card near the top of your iPhone and try again. Some cards cannot be read.") {
-            Button("Try again", action: startTest)
+            Button("Try again") { startTest(.nfc) }
         } rows: {
             VStack(alignment: .leading, spacing: 12) {
-                plainRow("Try another card", action: startTest)
+                plainRow("Try another card") { startTest(.nfc) }
                 Link(destination: amazonTags) { ZoneRow("Find tags on Amazon", value: "") }
                     .buttonStyle(ZoneRowStyle())
             }
@@ -114,7 +142,7 @@ struct OnboardingView: View {
         page("A tag for about $7", "A 10-pack of NTAG215 tags is $6.99 on Amazon before shipping and tax. Prices can change. You only need one.") {
             VStack(spacing: 12) {
                 Link("Find tags on Amazon", destination: amazonTags)
-                secondary("I have a tag to test", action: startTest)
+                secondary("I have a tag to test") { startTest(.nfc) }
             }
         }
     }
@@ -153,17 +181,26 @@ struct OnboardingView: View {
     }
 
     private var scan: some View {
-        page("Scan to start", "Hold the top of your iPhone near the tag you tested. Scanning blocks your chosen apps. Scan again to leave.") {
-            Button("Scan tag") { scanning = true }
+        let kind = testedKind
+        return page("Scan to start", "\(scanPrompt(kind)) Scanning blocks your chosen apps. Scan again to leave.") {
+            Button("Scan \(kind.noun)") { scanning = true }
                 .disabled(scanning || store.isRequestingAuthorization || !store.hasBlockedItems)
         } rows: {
-            TagNameForm.Field(name: $tagName, label: "Tag name", placeholder: "Optional")
+            TagNameForm.Field(name: $tagName, kind: kind, label: "\(kind.noun.capitalized) name", placeholder: "Optional")
             if let scanError { Text(scanError).foregroundStyle(Color.zoneMute) }
         }
     }
 
-    private func testCard() async {
+    private func testKey(_ kind: ZoneKey.Kind) async {
         scanner.errorMessage = nil
+        // A barcode needs one read. It has no chip ID that can change.
+        // On a failed read the scanner shows its error and the user stays on this page.
+        if kind == .barcode {
+            guard let key = await scanner.scan([.barcode], prompt: { $0.prompt("one") }), !Task.isCancelled else { return }
+            testedKey = key
+            go(to: .verified)
+            return
+        }
         // One sheet reads the card twice. Zone matches the ID, so the ID must stay the same.
         guard let ids = await scanner.scanTwice(prompt: "Hold the top of your iPhone near one card or tag.") else {
             if scanner.errorMessage != nil {
@@ -175,16 +212,18 @@ struct OnboardingView: View {
         }
         guard !Task.isCancelled else { return }
         guard ids.allSatisfy({ $0 == ids[0] }), !TagReader.isRandomID(ids[0]) else { clearTest(); go(to: .failed(.mismatch)); return }
-        testedID = ids[0]
+        testedKey = .nfc(ids[0])
         go(to: .verified)
     }
 
     private func register() async {
-        guard store.hasScreenTimeAccess, store.hasBlockedItems, let testedID else { return }
+        guard store.hasScreenTimeAccess, store.hasBlockedItems, let testedKey else { return }
         scanError = nil
-        guard let id = await scanner.scan(prompt: "Hold the top of your iPhone near the tag you tested."), !Task.isCancelled else { return }
-        guard id == testedID else {
-            scanError = "Use the tag you tested. This scan does not match."
+        let kind = testedKey.kind
+        guard let id = await scanner.scan([kind], prompt: { scanPrompt($0) }), !Task.isCancelled else { return }
+        // The type and the full text must be equal to the tested key.
+        guard id == testedKey else {
+            scanError = "Use the \(kind.noun) you tested. This scan does not match."
             return
         }
         do {
@@ -207,8 +246,15 @@ struct OnboardingView: View {
         picking = true
     }
 
-    private func clearTest() { testedID = nil }
-    private func startTest() { clearTest(); go(to: .test) }
+    private func clearTest() { testedKey = nil }
+    private func startTest(_ kind: ZoneKey.Kind) { clearTest(); go(to: .test(kind)) }
+
+    // The kind of the tested key. Before a test, the NFC words show.
+    private var testedKind: ZoneKey.Kind { testedKey?.kind ?? .nfc }
+
+    private func scanPrompt(_ kind: ZoneKey.Kind) -> String {
+        kind == .nfc ? "Hold the top of your iPhone near the tag you tested." : "Point the camera at the barcode you tested."
+    }
 
     private func go(to next: Step) {
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { step = next }
